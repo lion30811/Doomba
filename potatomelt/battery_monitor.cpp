@@ -1,27 +1,25 @@
-
-#include "arduino.h"
+#include <Arduino.h>
 #include "melty_config.h"
+#include "battery_monitor.h"
 
-//returns battery voltage
+// Returns battery voltage (ESP32 12-bit ADC: 0..4095, 3.3V full-scale)
 float get_battery_voltage() {
-  return (analogRead(BATTERY_ADC_PIN) * (ARDUINIO_VOLTAGE / 1023.0)) * VOLTAGE_DIVIDER;
+  return (analogRead(BATTERY_ADC_PIN) * (ARDUINIO_VOLTAGE / 4095.0f)) * VOLTAGE_DIVIDER;
 }
 
-//check for low battery - but only alarm after certain number of low reads in a row (prevents ADC noise from alarming)
-//(settings in melty_config.h)
-int battery_voltage_low(){
+// Check for low battery - alarms after consecutive reads to prevent ADC noise false alarms
+bool battery_voltage_low() {
   static int low_bat_count = 0;
   if (get_battery_voltage() < BATTERY_ADC_WARN_VOLTAGE_THRESHOLD * BATTERY_CELL_COUNT) {
     low_bat_count++;
   } else {
     low_bat_count = 0;
   }
-  if (low_bat_count > LOW_BAT_REPEAT_READS_BEFORE_ALARM) return true;
-  return false;
+  return (low_bat_count > LOW_BAT_REPEAT_READS_BEFORE_ALARM);
 }
 
-//check for critically low battery- same as before, only alarm after so many low reads in a row
-int battery_voltage_crit(){
+// Check for critically low battery
+bool battery_voltage_crit() {
   static int crit_bat_count = 0;
   float v = get_battery_voltage();
   if (v < BATTERY_ADC_HALT_VOLTAGE_THRESHOLD * BATTERY_CELL_COUNT && v > BATTERY_UNPLUGGED_VOLTAGE_THRESHOLD) {
@@ -29,6 +27,5 @@ int battery_voltage_crit(){
   } else {
     crit_bat_count = 0;
   }
-  if (crit_bat_count > LOW_BAT_REPEAT_READS_BEFORE_ALARM) return true;
-  return false;
+  return (crit_bat_count > LOW_BAT_REPEAT_READS_BEFORE_ALARM);
 }

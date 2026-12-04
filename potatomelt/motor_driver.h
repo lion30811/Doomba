@@ -1,18 +1,28 @@
-//intitialize motors
+#ifndef MOTOR_DRIVER_H
+#define MOTOR_DRIVER_H
+
+#include <stdint.h>
+
+// Initialize motor outputs using ESP32 Core 3.x 400 Hz 16-bit LEDC PWM and output 1500 us neutral
 void init_motors();
 
-// Motors on!
-// This is a polite function, you give it the throttle you want from -1024 to +1024 and it just works
+// Convert pulse width in microseconds (1500..2000 us) to 16-bit duty cycle at 400 Hz (2500 us period)
+uint32_t us_to_duty(int us);
+
+// Write a clamped pulse width in microseconds (1500..2000 us) directly to both motors
+void motors_on_direct(int motor_one_us, int motor_two_us);
+
+// Convert 0..1023 throttle perK to 1500..2000 us and output to both motors
 void motors_on(int motor_one_throttle_perk, int motor_two_throttle_perk);
 
-// Motors on, without any niceties: just put the input values straight into dshot
-void motors_on_direct(int motor_one_throttle_val, int motor_two_throttle_val);
-
-// Send a config command to both motors
-void configure_motors(int config_code);
-
-// And a conversion function to go from perK to the dshot code
+// Convert perK throttle (0..1023) to CCW PWM microseconds (1500..2000 us)
+int perk2pwm_us(int throttle_perk);
 int perk2dshot(int throttle_perk);
 
-//motors shut-down (robot not translating)
+// Placeholder for legacy config signature; holds 1500 us neutral
+void configure_motors(int config_code);
+
+// Immediately set both motors to 1500 us neutral / stop
 void motors_off();
+
+#endif

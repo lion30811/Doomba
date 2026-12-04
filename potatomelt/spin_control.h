@@ -1,48 +1,51 @@
+#ifndef SPIN_CONTROL_H
+#define SPIN_CONTROL_H
 
-//does translational drift rotation (robot spins and computes updated parameters)
+// Does translational drift rotation (robot spins and computes updated parameters)
 void spin_one_iteration(void);
 
-// Stop spinning!
+// Stop spinning and output 1500 us neutral to both motors
 void disable_spin();
 
-// Allow spinning! If the throttle's at 0, the bot still won't spin.
+// Allow spinning! If the throttle is at 0, the bot still outputs 1500 us neutral
 void enable_spin();
 
-//returns maximum rotation speed since last entering config mode
+// Returns maximum rotation speed since last entering config mode
 int get_max_rpm();
 
-//toggles configuration mode
+// Toggles configuration mode
 void toggle_config_mode();
 
-//returns true if in configuration mode
+// Returns true if in configuration mode
 bool get_config_mode();
 
-//triggers load of melty parameters
+// Triggers load of melty parameters
 void load_melty_config_settings();
 
-//saves melty parameters
+// Saves melty parameters
 void save_melty_config_settings();
 
-//sets up the timer interrupt for melty drive hot loop
+// Sets up the 2000 Hz timer callback for melty drive hot loop
 void init_spin_timer();
 
-//sets up the PID controller - most notably, sets the output limits to (0, 1023);
+// Sets up the PID controller
 void init_pid();
 
-//holds melty parameters used to determine timing for current spin cycle
-//all time offsets are in microseconds
-
-typedef struct melty_parameters_t {
+// Holds melty parameters used to determine timing for current CCW spin cycle
+// All time offsets are in microseconds
+struct melty_parameters_t {
   bool spin_enabled;                  // Authorization for the hot loop to spin
   int translation_enabled;            // Authorization for the spinning bot to translate
-  int throttle_perk;                  //stores throttle out of 0-1024
-  int throttle_high_dshot;            // for translation, the approaching wheel power, as dshot expects it
-  int throttle_low_dshot;             // for translation, the receeding wheel power, as dshot expects it
-	unsigned long rotation_interval_us; //time for 1 rotation of robot
-	unsigned long led_start;            //offset for beginning of LED beacon
-	unsigned long led_stop;             //offset for end of LED beacon
-	unsigned long motor_start_phase_1;  //time offset for when motor 1 begins translating forwards
-	unsigned long motor_start_phase_2;  //time offset for when motor 2 begins translating forwards
+  int throttle_perk;                  // Stores throttle out of 0-1024
+  int throttle_high_pwm_us;           // High phase motor pulse width in us, clamped to [1500, 2000]
+  int throttle_low_pwm_us;            // Low phase motor pulse width in us, clamped to [1500, 2000]
+  unsigned long rotation_interval_us; // Time for 1 CCW rotation of robot
+  unsigned long led_start;            // Offset for beginning of LED beacon
+  unsigned long led_stop;             // Offset for end of LED beacon
+  unsigned long motor_start_phase_1;  // Time offset (us) for 0..180 deg CCW half-rotation (shifted by HEADING_OFFSET_DEG)
+  unsigned long motor_start_phase_2;  // Time offset (us) for 180..360 deg CCW half-rotation
 
-  int led_shimmer;                    //LED is shimmering to indicate something to the user
+  int led_shimmer;                    // LED is shimmering to indicate status to the user
 };
+
+#endif

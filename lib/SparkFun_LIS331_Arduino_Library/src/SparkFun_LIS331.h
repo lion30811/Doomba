@@ -26,6 +26,11 @@
 #define INT2_THS         0x36
 #define INT2_DURATION    0x37
 
+// Prevent conflict with ESP32 Arduino core macro
+#ifdef OPEN_DRAIN
+#undef OPEN_DRAIN
+#endif
+
 class LIS331
 {
   public:

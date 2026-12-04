@@ -3,80 +3,75 @@
 #ifndef MELTY_CONFIG_GUARD  // header guard
 #define MELTY_CONFIG_GUARD
 
-//----------AVR SPECIFIC FUNCTIONALITY----------
-// This code has not been tested on ARM / non-AVR Arduinos (but may work)
-// Doesn't currently support persistent config storage for non-AVR Arduinos (see config_storage.cpp for details)
-// 490Hz PWM-throttle behavior is specific to Atmega32u4 (see below)
+//----------ESP32 & SYSTEM SETTINGS----------
+// Configured for ESP32 (ESP-WROOM-32 / ESP32 Dev Module, Arduino Core 3.3.12)
 
 //----------DIAGNOSTICS----------
 //#define JUST_DO_DIAGNOSTIC_LOOP                 // Disables the robot / just displays config / battery voltage / RC info via serial
 
-//----------EEPROM----------
-#define ENABLE_EEPROM_STORAGE                     // Comment out this to disable EEPROM (for ARM)
-#define EEPROM_WRITTEN_SENTINEL_VALUE 01          // Changing this value will cause existing EEPROM values to be invalidated (revert to defaults)
+//----------EEPROM (FLASH NVS STORAGE)----------
+#define ENABLE_EEPROM_STORAGE                     // Saves calibration and zero-G offsets in flash
+#define EEPROM_WRITTEN_SENTINEL_VALUE 03          // Changing this value will cause existing EEPROM values to be invalidated (revert to defaults)
 
 //----------FEATURES---------
-#define ENABLE_TANK_MODE                          // Toggleable tank-mode driving (useful for positioning the bot in the box pre-spinup)
-#define USE_PID_THROTTLE_CONTROL                  // Use a PID to control RPM, rather than running the throttle directly into the motor power
-#define USE_TRANSLATION_TRIM                      // Use a control channel to trim the translation algorithm - useful if you have the spare knob
+// 4-Channel FS2A PWM mode: CH3 (<1050 us disarmed, 1050..2000 us armed CCW spin), CH1/CH2 translation, CH4 heading trim
+//#define USE_PID_THROTTLE_CONTROL                // Optional PID RPM throttle control (commented out by default so CH3 1050..2000 us maps directly to 1500..2000 us)
 
-//----------SPIN CONTROL SETTINGS----------
-// "DEFAULT" values are overriden by interactive config / stored in EEPROM (interactive config will be easier if they are about correct)
+//----------ESC 400 HZ PWM SETTINGS (BIDIRECTIONAL 3D ESCs)----------
+#define ESC_PWM_FREQ_HZ 400                       // 400 Hz PWM frequency (2500 us period)
+#define ESC_PWM_RESOLUTION_BITS 16                // 16-bit timer resolution (0..65535)
+#define ESC_PWM_PERIOD_US 2500.0f                 // Period in microseconds at 400 Hz
+#define ESC_PWM_NEUTRAL_US 1500                   // 1500 us is 0% throttle (neutral / stop) on bidirectional 3D ESCs
+#define ESC_PWM_MAX_CCW_US 2000                   // 2000 us is 100% Counterclockwise (CCW) throttle
+#define ESC_ARM_HOLD_MS 1500                      // Time (ms) to hold 1500 us in setup() so ESCs arm cleanly on power-up
+
+//----------SPIN CONTROL & ACCELEROMETER SETTINGS----------
+// "DEFAULT" values are overriden by interactive config / stored in EEPROM
 // To force these values to take effect after interactive config - increment EEPROM_WRITTEN_SENTINEL_VALUE
-#define DEFAULT_ACCEL_MOUNT_RADIUS_CM 2.91         // Radius of accelerometer from center of robot
-#define DEFAULT_LED_OFFSET_PERCENT 57              // Adjust to make heading LED line up with direction robot travels 0-99 (increasing moves beacon clockwise)
-                                                   
-#define DEFAULT_ACCEL_ZERO_G_OFFSET 0.0f          // Value accelerometer returns with robot at rest (in G) - adjusts for any offset
-                                                  // H3LIS331 claims +/-1g DC offset - typical - but +/-2.5 has been observed at +/-400g setting (enough to cause tracking error)
-                                                  // Just enterring and exiting config mode will automatically set this value / save to EEPROM (based on current accel reading reflecting 0g)
-                                                  // For small-radius bots - try changing to H3LIS331 to +/-200g range for improved accuracy (accel_handler.h)
+#define ACCEL_RADIUS 0.0291f                      // Distance of H3LIS331DL accelerometer from center of rotation in METERS (2.91 cm = 0.0291 m)
+#define DEFAULT_ACCEL_MOUNT_RADIUS_CM (ACCEL_RADIUS * 100.0f) // Mount radius in cm for legacy config storage compatibility
+#define HEADING_OFFSET_DEG 0.0f                   // Angular offset in degrees (0.0 to 360.0) to tune forward drift direction in CCW spin
+#define DEFAULT_LED_OFFSET_PERCENT 57             // Adjust to make heading LED line up with direction robot travels 0-99
 
-#define MAX_TARGET_RPM 3000.0                     // How fast 100% throttle should target spinning - this can be above the accelerometer's peak loading, but is not recommended
-                                                  // Really, 2k rpm is plenty for most work
+#define DEFAULT_ACCEL_ZERO_G_OFFSET 0.0f          // Fallback resting offset (overridden at boot by 200-sample Z-axis startup calibration)
+#define MAX_TARGET_RPM 3000.0                     // Target RPM at 100% throttle (1400KV motors on 3S typically spin 2000-2500 RPM)
 
 //-----------PID tuning--------------
-// Tuning PIDs is an art. See: https://pidexplained.com/how-to-tune-a-pid-controller/
-
-#define PID_KP 1.0                                  // Proportional Gain - higher values give more sensitivity, lower values give more stability
-#define PID_KI 0.4                                  // Integral - damping on the rebound curves. Lower values = slower to respond, but less bounces
-#define PID_KD 0.0                                  // Derivative - useful to prevent overshoot of target value.
+#define PID_KP 1.0                                // Proportional Gain - higher values give more sensitivity, lower values give more stability
+#define PID_KI 0.4                                // Integral - damping on the rebound curves. Lower values = slower to respond, but less bounces
+#define PID_KD 0.0                                // Derivative - useful to prevent overshoot of target value.
 
 //------------TRANSLATIONAL DRIFT SETTINGS-----------
-#define LEFT_RIGHT_HEADING_CONTROL_DIVISOR 2.0f   // How quick steering is (larger values = slower)
+#define LEFT_RIGHT_HEADING_CONTROL_DIVISOR 2.0f   // How quick CH4 yaw heading precession trim is (larger values = slower)
+#define MIN_TRANSLATION_RPM 400                   // Spin up symmetrically below this RPM (reduces spin-up time)
 
-#define MIN_TRANSLATION_RPM 400                   // full power spin in below this number (increasing can reduce spin-up time)
+//----------PIN MAPPINGS (ESP32 ESP-WROOM-32)----------
+#define HEADING_LED_PIN 23                        // Pin for heading LED (via MOSFET/driver)
+#define MOTOR_PIN1 18                             // ESP32 GPIO 18 for Motor 1 (400 Hz PWM)
+#define MOTOR_PIN2 19                             // ESP32 GPIO 19 for Motor 2 (400 Hz PWM)
+#define BATTERY_ADC_PIN 34                        // ESP32 ADC1 GPIO 34 (input only, clean ADC)
 
-
-//----------PIN MAPPINGS----------
-// On an Atmega32, pins 0 and 1 (rx and tx) map to Serial1
-// So that's where the receiver needs to be wired up
-
-#define HEADING_LED_PIN 13                        // To heading LED (pin 13 is on-board Arduino LED)
-
-// no configuration changes are needed if only 1 motor is used!
-#define MOTOR_PIN1 9                              // Pin for Motor 1 driver
-#define MOTOR_PIN2 10                             // Pin for Motor 2 driver
-
-#define BATTERY_ADC_PIN A0                        // Pin for battery monitor (if enabled)
+// FlySky FS2A 4-Channel Standard RC PWM Input Pins
+#define RC_CH1_PIN 16                             // CH1: Roll / Strafe Left-Right (1000..2000 us, center 1500 us)
+#define RC_CH2_PIN 17                             // CH2: Pitch / Drive Forward-Back (1000..2000 us, center 1500 us)
+#define RC_CH3_PIN 25                             // CH3: Throttle / Arm (<1050 us disarmed -> 1500 us stop; 1050..2000 us -> 1500..2000 us CCW)
+#define RC_CH4_PIN 26                             // CH4: Yaw / Heading Precession Trim (1000..2000 us, center 1500 us)
 
 //----------BATTERY MONITOR----------
 #define BATTERY_ALERT_ENABLED                     // if enabled - heading LED will flicker when battery voltage is low
-#define BATTERY_CRIT_HALT_ENABLED                 // if enabled - robot will halt when battery voltage is critically low
-#define VOLTAGE_DIVIDER 11                        // (~10:1 works well - 10kohm to GND, 100kohm to Bat+).  Resistors have tolerances!  Adjust as needed...
-#define BATTERY_CELL_COUNT 3                      // How many cells are in the battery? This will multiply the thresholds
-#define BATTERY_ADC_WARN_VOLTAGE_THRESHOLD 3.75f  // If voltage per cell drops below this value - then alert is triggered
-#define BATTERY_ADC_HALT_VOLTAGE_THRESHOLD 3.6f   // If voltage per cell drops below _this_ value, stop the robot
-#define BATTERY_UNPLUGGED_VOLTAGE_THRESHOLD 5.25f // On the other hand, if we're seeing 5v or slightly above, odds are that there isn't a battery plugged in, and we're backfeeding usb line voltage. Don't alarm.
-#define ARDUINIO_VOLTAGE 5.0f                     // Needed for ADC maths for battery monitor
+#define BATTERY_CRIT_HALT_ENABLED                 // if enabled - robot will halt (1500 us neutral) when battery voltage is critically low
+#define VOLTAGE_DIVIDER 5.7f                      // Resistor divider ratio: e.g. 10k to GND, 47k to Bat+ (12.6V max -> 2.21V max)
+#define BATTERY_CELL_COUNT 3                      // 3S LiPo (Tattu 550mAh 3S)
+#define BATTERY_ADC_WARN_VOLTAGE_THRESHOLD 3.75f  // If voltage per cell drops below this value - alert is triggered (11.25V for 3S)
+#define BATTERY_ADC_HALT_VOLTAGE_THRESHOLD 3.6f   // If voltage per cell drops below this value - stop the robot (10.8V for 3S)
+#define BATTERY_UNPLUGGED_VOLTAGE_THRESHOLD 5.25f // Below this total voltage, assumes USB power only. Don't alarm.
+#define ARDUINIO_VOLTAGE 3.3f                     // 3.3V reference for ESP32 ADC
 #define LOW_BAT_REPEAT_READS_BEFORE_ALARM 20      // Requires this many ADC reads below threshold before alarming
 
-
 //----------SAFETY----------
-#define ENABLE_WATCHDOG                           //Uses Adafruit's sleepdog to enable watchdog / reset (tested on AVR - should work for ARM https://github.com/adafruit/Adafruit_SleepyDog)
-#define WATCH_DOG_TIMEOUT_MS 2000                 //Timeout value for watchdog (not all values are supported - 2000ms verified with Arudino Micro)
-#define CONTROL_MOTION_TIMEOUT_MS 3000            //Timeout value for stick motion / loss of signal - backup failsafe system in case the rx doesn't failsafe correctly
-// #define VERIFY_RC_THROTTLE_ZERO_AT_BOOT           //Requires RC throttle be 0% at boot to allow spin-up for duration of MAX_MS_BETWEEN_RC_UPDATES (about 1 second)
-                                                  //Intended as safety feature to prevent bot from spinning up at power-on if RC was inadvertently left on.
-                                                  //Downside is if unexpected reboot occurs during a fight - driver will need to set throttle to zero before power 
+#define ENABLE_WATCHDOG                           // Uses ESP32 Task Watchdog Timer (TWDT)
+#define WATCH_DOG_TIMEOUT_MS 3000                 // Timeout value for watchdog (3000ms)
+#define RC_SIGNAL_TIMEOUT_MS 50                   // Maximum allowed gap (50 ms) between valid CH3 PWM pulses before failsafe (1500 us stop)
+#define CONTROL_MOTION_TIMEOUT_MS 3000            // Legacy timeout constant
 
 #endif

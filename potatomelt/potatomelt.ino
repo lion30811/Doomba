@@ -1,8 +1,6 @@
 #include <SparkFun_LIS331.h>
 #include <Arduino.h>
 
-#define ENABLE_WATCHDOG
-
 // See melty_config.h for configuration parameters
 
 #include "rc_handler.h"
@@ -19,126 +17,75 @@
 #endif
 
 #ifdef ENABLE_WATCHDOG
-#include <Adafruit_SleepyDog.h>
+#include <esp_task_wdt.h>
 #endif
 
 void service_watchdog() {
 #ifdef ENABLE_WATCHDOG
-    Watchdog.reset();
+  esp_task_wdt_reset();
 #endif
-}
-
-// loops until a good RC signal is detected and throttle is zero (assures safe start)
-static void wait_for_rc_good_and_zero_throttle() {
-    while (rc_signal_is_healthy() == false || rc_get_throttle_perk() > 0) {
-      disable_spin();
-
-      // "slow on/off" for LED while waiting for signal
-      heading_led_on(0); delay(250);
-      heading_led_off(); delay(250);
-      
-      // services watchdog and echo diagnostics while we are waiting for RC signal
-      service_watchdog();
-      echo_diagnostics();
-  }
-}
-  
-
-// Arduino initial setup function
-void setup() {
-  
-  Serial.begin(115200);
-
-  // get motor drivers setup (and off!) first thing
-  init_motors();
-  init_led();
-
-#ifdef ENABLE_WATCHDOG
-  // returns actual watchdog timeout MS
-  int watchdog_ms = Watchdog.enable(WATCH_DOG_TIMEOUT_MS);
-#endif
-
-  init_rc();
-  init_accel();   // accelerometer uses i2c - which can fail blocking (so only initializing it -after- the watchdog is running)
-  
-// load settings on boot
-#ifdef ENABLE_EEPROM_STORAGE  
-  load_melty_config_settings();
-#endif
-
-// if JUST_DO_DIAGNOSTIC_LOOP - then we just loop and display debug info via USB (good for testing)
-#ifdef JUST_DO_DIAGNOSTIC_LOOP
-  while (1) {
-    disable_spin();
-    service_watchdog();
-    echo_diagnostics();
-    delay(250);   //delay prevents serial from getting flooded (can cause issues programming)
-  }
-#endif
-
-init_pid();
-
-// start the interrupt clock!
-init_spin_timer();
-
-#ifdef VERIFY_RC_THROTTLE_ZERO_AT_BOOT 
-  wait_for_rc_good_and_zero_throttle();     //Wait for good RC signal at zero throttle
-  delay(MAX_MS_BETWEEN_RC_UPDATES + 1);     //Wait for first RC signal to have expired
-  wait_for_rc_good_and_zero_throttle();     //Verify RC signal is still good / zero throttle
-#endif
-
 }
 
 // dumps out diagnostics info
 static void echo_diagnostics() {
-
-  Serial.print("Raw Accel G: "); Serial.print(get_accel_force_g());
+  Serial.print("Net Radial G: "); Serial.print(get_accel_force_g());
+  Serial.print("  zOffset G: "); Serial.print(get_accel_z_offset());
+  Serial.print("  RPM: "); Serial.print(get_uncorrected_rpm());
   Serial.print("  RC Health: "); Serial.print(rc_signal_is_healthy());
-  Serial.print("  RC Throttle: "); Serial.print(rc_get_throttle_perk());
-  Serial.print("  RC L/R: "); Serial.print(rc_get_leftright());
-  Serial.print("  RC F/B: "); Serial.print(rc_get_forback_trans());
+  Serial.print("  Armed: "); Serial.print(rc_is_armed());
+  Serial.print("  CH1(Roll): "); Serial.print(rc_get_ch1_us());
+  Serial.print("  CH2(Pitch): "); Serial.print(rc_get_ch2_us());
+  Serial.print("  CH3(Thr): "); Serial.print(rc_get_ch3_us());
+  Serial.print("  CH4(Yaw): "); Serial.print(rc_get_ch4_us());
 
 #ifdef BATTERY_ALERT_ENABLED
-  Serial.print("  Battery Voltage: "); Serial.print(get_battery_voltage());
+  Serial.print("  Bat V: "); Serial.print(get_battery_voltage());
 #endif 
   
 #ifdef ENABLE_EEPROM_STORAGE  
-  Serial.print("  Heading Offset: "); Serial.print(load_heading_led_offset());
-  Serial.print("  Zero G Offset: "); Serial.print(load_accel_zero_g_offset());
+  Serial.print("  Heading Offset Deg: "); Serial.print(HEADING_OFFSET_DEG);
 #endif  
   Serial.println("");
+}
 
+// loops until a good RC signal is detected and throttle is disarmed (<1050 us)
+static void wait_for_rc_good_and_zero_throttle() {
+  while (rc_signal_is_healthy() == false || rc_is_armed()) {
+    disable_spin(); // Outputs 1500 us neutral on both motor pins
+
+    // "slow on/off" for LED while waiting for signal
+    heading_led_on(0); delay(250);
+    heading_led_off(); delay(250);
+    
+    // services watchdog and echo diagnostics while we are waiting for RC signal
+    service_watchdog();
+    echo_diagnostics();
+  }
 }
 
 // Used to flash out max recorded RPM 100's of RPMs
 static void display_rpm_if_requested() {
-  // triggered by user pushing throttle up while bot is at idle for 750ms
   if (rc_get_forback_bit() == RC_FORBACK_FORWARD) {
     delay(750);
-     // verify throttle at zero to prevent accidental entry into RPM flash
-    if (rc_get_forback_bit() == RC_FORBACK_FORWARD && rc_get_throttle_perk() == 0) {
-       
-      // throttle up cancels RPM count
-      for (int x = 0; x < get_max_rpm() && rc_get_throttle_perk() == 0; x = x + 100) {
-        service_watchdog();   // flashing out RPM can take a while - need to assure watchdog doesn't trigger
+    if (rc_get_forback_bit() == RC_FORBACK_FORWARD && !rc_is_armed()) {
+      for (int x = 0; x < get_max_rpm() && !rc_is_armed(); x = x + 100) {
+        service_watchdog();
         delay(600); heading_led_on(0);
         delay(20); heading_led_off();
       }
-      delay(1500);  // flash-out punctuated with delay to make clear RPM count has completed
+      delay(1500);
     }
   }
 }
 
 // checks if user has requested to enter / exit config mode
 static void check_config_mode() {
-  // if user pulls control stick back for 750ms - enters (or exits) interactive configuration mode
   if (rc_get_forback_bit() == RC_FORBACK_BACKWARD) {
     delay(750);
     if (rc_get_forback_bit() == RC_FORBACK_BACKWARD) {
       toggle_config_mode(); 
-      if (get_config_mode() == false) save_melty_config_settings();    // save melty settings on config mode exit
+      if (get_config_mode() == false) save_melty_config_settings();
       
-      // wait for user to release stick - so we don't re-toggle modes
       while (rc_get_forback_bit() == RC_FORBACK_BACKWARD) {
         service_watchdog();
       }
@@ -146,8 +93,7 @@ static void check_config_mode() {
   }    
 }
 
-static void check_accel_config_clear()
-{
+static void check_accel_config_clear() {
   if (get_config_mode() && rc_get_accel_save()) {
     delay(750);
     if (rc_get_accel_save()) {
@@ -156,91 +102,131 @@ static void check_accel_config_clear()
   }
 }
 
-// handles the bot when not spinning (with RC good)
+// handles the bot when disarmed (CH3 < 1050 us, with RC signal healthy)
 static void handle_bot_idle() {
+  disable_spin(); // Outputs 1500 us neutral on both motor pins
+  
+  heading_led_on(0); delay(30);
+  heading_led_off(); delay(120);
 
-    disable_spin();              // assure motors are off
-    
-    // normal LED "fast flash" - indicates RC signal is good while sitting idle
+  if (get_config_mode() == true) {
+    heading_led_off(); delay(400);
     heading_led_on(0); delay(30);
-    heading_led_off(); delay(120);
+    heading_led_off(); delay(140);
+  }
 
-    // if in config mode blip LED again to show "double-flash" 
-    if (get_config_mode() == true) {
-      heading_led_off(); delay(400);
-      heading_led_on(0); delay(30);
-      heading_led_off(); delay(140);
-    }
-
-    check_config_mode();          // check if user requests we enter / exit config mode
-    check_accel_config_clear();
-    display_rpm_if_requested();   // flashed out RPM if user has requested
-
-    echo_diagnostics();           // echo diagnostics if bot is idle
+  check_config_mode();
+  check_accel_config_clear();
+  display_rpm_if_requested();
+  echo_diagnostics();
 }
 
 static void handle_battery_crit() {
-  disable_spin();
+  disable_spin(); // Outputs 1500 us neutral on both motor pins (10.8V 3S halt)
     
-    // "-..." : Morse 'B' for Battery
-    heading_led_on(0); delay(300);
+  // Morse 'B' (-...)
+  heading_led_on(0); delay(300);
+  heading_led_off(); delay(100);
+
+  for(int i = 0; i < 3; i++) {
+    heading_led_on(0); delay(100);
     heading_led_off(); delay(100);
+  }
 
-    for(int i = 0; i < 3; i++) {
-      heading_led_on(0); delay(100);
-      heading_led_off(); delay(100);
-    }
+  delay(600);
+  service_watchdog();
+  echo_diagnostics();
+}
 
-    delay(600);
+// Arduino initial setup function
+void setup() {
+  Serial.begin(115200);
+
+  // Initialize 400 Hz 16-bit PWM and hold 1500 us neutral on GPIO 18 & GPIO 19 immediately
+  init_motors();
+  init_led();
+
+#ifdef ENABLE_WATCHDOG
+  esp_task_wdt_config_t twdt_config = {
+    .timeout_ms = WATCH_DOG_TIMEOUT_MS,
+    .idle_core_mask = 0,
+    .trigger_panic = true
+  };
+  if (esp_task_wdt_reconfigure(&twdt_config) != ESP_OK) {
+    esp_task_wdt_init(&twdt_config);
+  }
+  esp_task_wdt_add(NULL);
+#endif
+
+  init_rc();
+  // Initializes H3LIS331DL (0x19, +/-400g) and averages 200 stationary Z-axis samples for zOffset
+  init_accel();
+  
+#ifdef ENABLE_EEPROM_STORAGE  
+  load_melty_config_settings();
+#endif
+
+  // Hold 1500 us neutral during setup() so both bidirectional 3D ESCs arm cleanly on power-up
+  unsigned long arm_start_ms = millis();
+  while (millis() - arm_start_ms < ESC_ARM_HOLD_MS) {
+    disable_spin();
+    service_watchdog();
+    delay(50);
+  }
+
+#ifdef JUST_DO_DIAGNOSTIC_LOOP
+  while (1) {
+    disable_spin();
     service_watchdog();
     echo_diagnostics();
+    delay(250);
+  }
+#endif
+
+  init_pid();
+  init_spin_timer();
+
+#ifdef VERIFY_RC_THROTTLE_ZERO_AT_BOOT 
+  wait_for_rc_good_and_zero_throttle();
+  delay(RC_SIGNAL_TIMEOUT_MS + 1);
+  wait_for_rc_good_and_zero_throttle();
+#endif
 }
 
 // main control loop
 void loop() {
-
-  // keep the watchdog happy
   service_watchdog();
 
-  #ifdef BATTERY_CRIT_HALT_ENABLED
-  if(battery_voltage_crit())
-  {
-    handle_battery_crit();
+#ifdef BATTERY_CRIT_HALT_ENABLED
+  if(battery_voltage_crit()) {
+    handle_battery_crit(); // Holds 1500 us neutral on both motors
     return;
   }
-  #endif
+#endif
 
-  // if the rc signal isn't good - assure motors off - and "slow flash" LED
-  // this will interrupt a spun-up bot if the signal becomes bad
   if (rc_signal_is_healthy() == false) {
-    disable_spin();
+    disable_spin(); // Failsafe: holds 1500 us neutral on both motors
     
     heading_led_on(0); delay(30);
     heading_led_off(); delay(600);
     
-    // echo diagnostics while we are waiting for RC signal
     echo_diagnostics();
-
-    // And then bail
     return;
   }
 
-  #ifdef ENABLE_TANK_MODE
-  // If we're in tank mode, go drive like a tank!
+#ifdef ENABLE_TANK_MODE
   if (rc_get_tank_mode()) {
     disable_spin();
     handle_tank_mode();
     return;
   }
-  #endif
+#endif
 
-  // if RC is good - and throtte is above 0 - spin a single rotation
- if (rc_get_throttle_perk() > 0) {
-    // this is where all the motor control happens!  (see spin_control.cpp)
+  // Armed when CH3 >= 1050 us; Disarmed (1500 us stop on both motors) when CH3 < 1050 us
+  if (rc_is_armed()) {
     enable_spin();
     spin_one_iteration();  
   } else {    
-    handle_bot_idle();
+    handle_bot_idle(); // Holds 1500 us neutral on both motors
   }
-
 }
