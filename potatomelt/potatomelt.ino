@@ -45,6 +45,14 @@ static void echo_diagnostics() {
 #ifdef ENABLE_EEPROM_STORAGE  
   Serial.print("  Heading Offset Deg: "); Serial.print(HEADING_OFFSET_DEG);
 #endif  
+  float accel_corr = get_accel_correction_factor();
+  float rpm_scale = max(1.0f + accel_corr, 0.1f);
+  float eff_radius_cm = (ACCEL_RADIUS * 100.0f) / (rpm_scale * rpm_scale);
+  Serial.print("  Config: "); Serial.print(get_config_mode());
+  Serial.print("  Accel Corr: "); Serial.print(accel_corr, 4);
+  Serial.print("  Eff Radius cm: "); Serial.print(eff_radius_cm, 2);
+  Serial.print("  LED Offset %: "); Serial.print(get_led_offset_percent(), 1);
+  Serial.print("  Spin Dir: "); Serial.print(rc_get_spin_dir() >= 0 ? "CCW(+1)" : "CW(-1)");
   Serial.println("");
 }
 
@@ -102,11 +110,50 @@ static void check_accel_config_clear() {
   }
 }
 
+// Checks if user held CH1 (Roll) past SPIN_DIR_TOGGLE_THRESH_US while disarmed and CH2 neutral
+// to toggle spin direction between Normal (+1 CCW) and Flipped (-1 CW).
+static void check_spin_dir_toggle() {
+  if (rc_is_armed() || rc_get_forback_bit() != RC_FORBACK_NEUTRAL) {
+    return;
+  }
+  if (abs(rc_get_strafe_lr()) <= SPIN_DIR_TOGGLE_THRESH_US) {
+    return;
+  }
+
+  unsigned long hold_start_ms = millis();
+  while (millis() - hold_start_ms < SPIN_DIR_TOGGLE_HOLD_MS) {
+    disable_spin();
+    service_watchdog();
+    delay(20);
+    if (!rc_signal_is_healthy() || rc_is_armed() ||
+        rc_get_forback_bit() != RC_FORBACK_NEUTRAL ||
+        abs(rc_get_strafe_lr()) <= SPIN_DIR_TOGGLE_THRESH_US) {
+      return;
+    }
+  }
+
+  rc_toggle_spin_dir();
+
+  // 3-flash confirmation burst on the heading LED
+  for (int i = 0; i < 3; i++) {
+    service_watchdog();
+    heading_led_on(0); delay(60);
+    heading_led_off(); delay(60);
+  }
+
+  while (rc_signal_is_healthy() && !rc_is_armed() && abs(rc_get_strafe_lr()) > SPIN_DIR_TOGGLE_THRESH_US) {
+    disable_spin();
+    service_watchdog();
+    delay(20);
+  }
+}
+
 // handles the bot when disarmed (CH3 < 1050 us, with RC signal healthy)
 static void handle_bot_idle() {
   disable_spin(); // Outputs 1500 us neutral on both motor pins
   
-  heading_led_on(0); delay(30);
+  int idle_blink_on_ms = (rc_get_spin_dir() >= 0) ? 30 : 120;
+  heading_led_on(0); delay(idle_blink_on_ms);
   heading_led_off(); delay(120);
 
   if (get_config_mode() == true) {
@@ -116,11 +163,13 @@ static void handle_bot_idle() {
   }
 
   check_config_mode();
+  check_spin_dir_toggle();
   check_accel_config_clear();
   display_rpm_if_requested();
   echo_diagnostics();
 }
 
+#ifdef BATTERY_CRIT_HALT_ENABLED
 static void handle_battery_crit() {
   disable_spin(); // Outputs 1500 us neutral on both motor pins (10.8V 3S halt)
     
@@ -137,6 +186,7 @@ static void handle_battery_crit() {
   service_watchdog();
   echo_diagnostics();
 }
+#endif
 
 // Arduino initial setup function
 void setup() {

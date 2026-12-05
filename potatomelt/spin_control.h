@@ -19,6 +19,12 @@ void toggle_config_mode();
 // Returns true if in configuration mode
 bool get_config_mode();
 
+// Returns active accelerometer correction factor (config factor in config mode, stored factor in normal mode)
+float get_accel_correction_factor();
+
+// Returns current heading LED offset percentage (0..99)
+float get_led_offset_percent();
+
 // Triggers load of melty parameters
 void load_melty_config_settings();
 

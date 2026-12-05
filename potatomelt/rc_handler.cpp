@@ -1,5 +1,5 @@
 // This module handles 4-channel standard RC PWM input from a FlySky FS2A 4CH receiver
-// using hardware pin CHANGE interrupts on GPIO 16 (CH1), GPIO 17 (CH2), GPIO 25 (CH3), and GPIO 26 (CH4).
+// using hardware pin CHANGE interrupts on GPIO 33 (CH1), GPIO 32 (CH2), GPIO 35 (CH3), and GPIO 34 (CH4).
 
 #include <Arduino.h>
 #include <math.h>
@@ -20,6 +20,7 @@ static volatile int ch4_pulse_us = CENTER_RC_PULSE_US; // CH4: Yaw / Heading Pre
 
 static volatile uint32_t ch3_last_valid_us = 0;
 static volatile bool ch3_ever_valid = false;
+static volatile int spin_dir = 1; // +1 = Normal CCW (1500..2000 us), -1 = Flipped CW (1500..1000 us)
 
 static void IRAM_ATTR isr_ch1() {
   uint32_t now = micros();
@@ -131,15 +132,20 @@ int rc_get_throttle_perk() {
   return max(1, constrain(perk, 0, 1023));
 }
 
-// Maps CH3 directly to 1500 us when disarmed (<1050 us), or 1500..2000 us CCW spin when armed (1050..2000 us)
+// Maps CH3 directly to 1500 us when disarmed (<1050 us), or 1500..2000 us (Normal +1) / 1500..1000 us (Flipped -1) when armed (1050..2000 us)
 int rc_get_throttle_pwm_us() {
   if (!rc_is_armed()) {
     return ESC_PWM_NEUTRAL_US;
   }
+  int dir = (spin_dir >= 0) ? 1 : -1;
   int clamped_us = constrain(ch3_pulse_us, ARM_THROTTLE_THRESHOLD_US, FULL_THROTTLE_PULSE_LENGTH);
-  int pwm_us = ESC_PWM_NEUTRAL_US + ((clamped_us - ARM_THROTTLE_THRESHOLD_US) * (ESC_PWM_MAX_CCW_US - ESC_PWM_NEUTRAL_US)) /
-                                    (FULL_THROTTLE_PULSE_LENGTH - ARM_THROTTLE_THRESHOLD_US);
-  return constrain(pwm_us, ESC_PWM_NEUTRAL_US, ESC_PWM_MAX_CCW_US);
+  int span_us = ((clamped_us - ARM_THROTTLE_THRESHOLD_US) * (ESC_PWM_MAX_CCW_US - ESC_PWM_NEUTRAL_US)) /
+                (FULL_THROTTLE_PULSE_LENGTH - ARM_THROTTLE_THRESHOLD_US);
+  int pwm_us = ESC_PWM_NEUTRAL_US + (dir * span_us);
+  if (dir >= 0) {
+    return constrain(pwm_us, ESC_PWM_NEUTRAL_US, ESC_PWM_MAX_CCW_US);
+  }
+  return constrain(pwm_us, ESC_PWM_MAX_CW_US, ESC_PWM_NEUTRAL_US);
 }
 
 // CH1 Roll / Strafe Left-Right displacement from 1500 us center (-500..+500 us)
@@ -170,13 +176,14 @@ int rc_get_translation_magnitude() {
   return constrain(mag_scaled, 0, 512);
 }
 
-// 2D translation angle in degrees (0..360 deg in CCW frame: 0 = Pitch Forward, 90 = Roll Left, 180 = Pitch Back, 270 = Roll Right)
+// 2D translation angle in degrees (0..360 deg in spin frame: 0 = Pitch Forward, 90 = Roll Left in CCW / reversed for Flipped CW)
 float rc_get_translation_angle_deg() {
   int dx = rc_get_strafe_lr();
   int dy = rc_get_forback_trans();
   if (dx == 0 && dy == 0) return 0.0f;
-  // atan2(-dx, dy): Forward (dx=0, dy>0) -> 0 deg; Left (dx<0, dy=0) -> +90 deg CCW; Back (dx=0, dy<0) -> 180 deg; Right (dx>0, dy=0) -> 270 deg CCW
-  float angle_rad = atan2f((float)(-dx), (float)dy);
+  int dir = (spin_dir >= 0) ? 1 : -1;
+  // atan2(-dx * dir, dy): Forward (dx=0, dy>0) -> 0 deg; keeps lateral strafe world-consistent when spin direction flips
+  float angle_rad = atan2f((float)(-dx * dir), (float)dy);
   float angle_deg = angle_rad * (180.0f / (float)PI);
   if (angle_deg < 0.0f) {
     angle_deg += 360.0f;
@@ -219,7 +226,15 @@ bool rc_get_accel_save() {
 }
 
 int rc_get_spin_dir() {
-  return 1; // CCW
+  return spin_dir; // +1 = Normal CCW, -1 = Flipped CW
+}
+
+void rc_set_spin_dir(int dir) {
+  spin_dir = (dir < 0) ? -1 : 1;
+}
+
+void rc_toggle_spin_dir() {
+  spin_dir = (spin_dir >= 0) ? -1 : 1;
 }
 
 float rc_get_trans_trim() {

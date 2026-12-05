@@ -8,7 +8,7 @@ typedef enum {
     RC_FORBACK_BACKWARD = -1    // Control stick held back
 } rc_forback;
 
-// Attach CHANGE interrupts to RC_CH1_PIN (16), RC_CH2_PIN (17), RC_CH3_PIN (25), RC_CH4_PIN (26)
+// Attach CHANGE interrupts to RC_CH1_PIN (33), RC_CH2_PIN (32), RC_CH3_PIN (35), RC_CH4_PIN (34)
 void init_rc();
 
 // Returns true if CH3 has received a valid pulse (900..2100 us) within the last 50 ms.
@@ -30,7 +30,7 @@ bool rc_is_armed();
 // Returns 0 when disarmed (CH3 < 1050 us), or (1..1023) mapped from CH3 (1050..2000 us)
 int rc_get_throttle_perk();
 
-// Maps CH3 directly to 1500 us (when CH3 < 1050 us) or 1500..2000 us CCW throttle (when CH3 is 1050..2000 us)
+// Maps CH3 directly to 1500 us when disarmed (<1050 us), or 1500..2000 us (Normal +1) / 1500..1000 us (Flipped -1) when armed
 int rc_get_throttle_pwm_us();
 
 // CH1 (Roll / Strafe Left-Right) offset from 1500 us center (-500..+500 us)
@@ -51,8 +51,10 @@ rc_forback rc_get_forback_bit();
 // CH4 (Yaw / Heading Precession Trim) offset from 1500 us center (-500..+500 us)
 int rc_get_leftright();
 
-// Returns spin direction multiplier (+1 for CCW)
+// Returns spin direction multiplier (+1 for Normal CCW, -1 for Flipped CW)
 int rc_get_spin_dir();
+void rc_set_spin_dir(int dir);
+void rc_toggle_spin_dir();
 
 // Returns true if CH4 Yaw / Heading Trim stick movement is within deadzone thresholds
 bool rc_get_is_lr_in_config_deadzone();
@@ -87,5 +89,7 @@ float rc_get_trans_trim();
 #define FORBACK_MIN_THRESH_PULSE_LENGTH 100       // Offset from 1500 us to trigger forward/back bit in config mode
 #define LR_CONFIG_MODE_DEADZONE_WIDTH 100         // Deadzone for CH4 in config mode (in us)
 #define LR_NORMAL_DEADZONE_WIDTH 25               // Deadzone for normal drive / heading trim (in us)
+#define SPIN_DIR_TOGGLE_THRESH_US 250             // CH1 offset from 1500 us (>50% stick) required to toggle spin direction while disarmed
+#define SPIN_DIR_TOGGLE_HOLD_MS 600               // Hold duration (ms) on CH1 while disarmed to toggle spin direction
 
 #endif

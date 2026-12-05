@@ -40,23 +40,24 @@ Configured in [`potatomelt/melty_config.h`](potatomelt/melty_config.h) for an **
 
 | Signal / Peripheral | ESP32 Pin | Details |
 | :--- | :--- | :--- |
-| **RC CH1 (Roll / Strafe L/R)** | `GPIO 16` | `1000..2000 us` (center `1500 us`) |
-| **RC CH2 (Pitch / Fwd-Back)** | `GPIO 17` | `1000..2000 us` (center `1500 us`) |
-| **RC CH3 (Throttle / Arm)** | `GPIO 25` | `<1050 us` disarmed (`1500 us` stop); `1050..2000 us` armed CCW spin |
-| **RC CH4 (Yaw / Heading Trim)** | `GPIO 26` | `1000..2000 us` (center `1500 us`) |
+| **RC CH1 (Roll / Strafe L/R)** | `GPIO 33` (`D33`) | `1000..2000 us` (center `1500 us`) |
+| **RC CH2 (Pitch / Fwd-Back)** | `GPIO 32` (`D32`) | `1000..2000 us` (center `1500 us`) |
+| **RC CH3 (Throttle / Arm)** | `GPIO 35` (`D35`) | `<1050 us` disarmed (`1500 us` stop); `1050..2000 us` armed CCW spin |
+| **RC CH4 (Yaw / Heading Trim)** | `GPIO 34` (`D34`) | `1000..2000 us` (center `1500 us`) |
 | **Motor 1 ESC** | `GPIO 18` | 400 Hz 16-bit PWM (`1500..2000 us`) |
-| **Motor 2 ESC** | `GPIO 19` | 400 Hz 16-bit PWM (`1500..2000 us`) |
+| **Motor 2 ESC** | `GPIO 19` | 400 Hz 16-bit PWM (`1500..2000 us`, `0.76x` throttle calibration multiplier `MOTOR_2_PWM_MULTIPLIER` around `1500 us` neutral) |
 | **Heading LED** | `GPIO 23` | Driven via MOSFET/driver |
-| **Battery Voltage ADC** | `GPIO 34` | 12-bit ADC1 input, `3.3V` ref, `5.7x` divider (e.g. `47kΩ` to `Bat+`, `10kΩ` to `GND`) |
+| **Battery Voltage ADC** | `GPIO 36` (`VP`) | Disabled by default in `melty_config.h`; 12-bit ADC1 input, `3.3V` ref, `5.7x` divider (e.g. `47kΩ` to `Bat+`, `10kΩ` to `GND`) |
 | **H3LIS331DL Accelerometer** | Default Wire I2C (`GPIO 21` SDA / `GPIO 22` SCL) | Address `0x19` (`400 kHz`), `±400g` Z-axis radial, `2.91 cm` radius |
 
 ---
 
 ## Controls & Configuration Mode
 
-### Normal Operation (CCW Spin)
-- **Arm & Spin (`CH3`)**: Keep `CH3 < 1050 us` to remain disarmed (`1500 us` neutral on both ESCs). Raising `CH3 >= 1050 us` arms CCW spin (`1500..2000 us`).
-- **2D Translation (`CH1` + `CH2`)**: Above `MIN_TRANSLATION_RPM` (`400 RPM`), pushing Pitch (`CH2`) and/or Roll (`CH1`) translates in the corresponding direction while spinning CCW.
+### Normal Operation (CCW / Flipped CW Spin)
+- **Arm & Spin (`CH3`)**: Keep `CH3 < 1050 us` to remain disarmed (`1500 us` neutral on both ESCs). Raising `CH3 >= 1050 us` arms Normal CCW spin (`1500..2000 us`), or Flipped CW reverse spin (`1500..1000 us`) when toggled.
+- **Toggle Spin Direction (Inverted / Flipped)**: While **disarmed** with `CH2` centered, hold **`CH1` (Right stick) left or right** (>50%) for **~600 ms** until the heading LED flashes **3 times** to toggle between Normal (`CCW`) and Flipped (`CW`) spin. While disarmed in Flipped mode, the idle LED uses a longer blink (`120 ms` vs `30 ms`); rebooting resets spin direction to Normal (`CCW`).
+- **2D Translation (`CH1` + `CH2`)**: Above `MIN_TRANSLATION_RPM` (`400 RPM`), pushing Pitch (`CH2`) and/or Roll (`CH1`) translates in the corresponding direction while spinning.
 - **Heading Precession Trim (`CH4`)**: While spinning, nudging `CH4` left/right adjusts effective RPM slightly to precess the heading LED and forward drift direction.
 - **Max RPM Blink Readout**: While disarmed, hold `CH2` forward for ~750 ms to blink out the highest recorded RPM since last entering config mode (one flash per `100 RPM`).
 
@@ -67,7 +68,7 @@ Configured in [`potatomelt/melty_config.h`](potatomelt/melty_config.h) for an **
 4. **Exit & Save**: Spin down to a stop (`CH3 < 1050 us`) and hold `CH2` back again for ~750 ms to exit config mode and commit settings to ESP32 Flash.
 
 > [!NOTE]
-> Because the FlySky FS2A is a 4-channel receiver, auxiliary channel functions (`rc_get_accel_save()` and `rc_get_tank_mode()`) are stubbed to `false`. Multi-point correction table capture/clear buttons from 6+ channel setups are inactive unless mapped to an auxiliary input.
+> Exiting Config Mode automatically saves both `led_offset_percent` and the single-point accelerometer correction factor (`local_accel_correction_factor`) to ESP32 Flash. Because the FlySky FS2A is a 4-channel receiver, auxiliary channel functions (`rc_get_accel_save()` and `rc_get_tank_mode()`) are stubbed to `false`, so multi-point correction table capture/clear buttons from 6+ channel setups remain inactive unless mapped to an auxiliary input.
 
 ---
 

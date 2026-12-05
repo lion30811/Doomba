@@ -121,17 +121,30 @@ void init_pid() {
   #endif
 }
 
+static float get_safe_saved_correction_factor() {
+  float saved = get_correction_factor(0.0f);
+  if (isnan(saved) || isinf(saved)) {
+    return 0.0f;
+  }
+  return constrain(saved, -0.90f, 4.0f);
+}
+
 // Loads settings from EEPROM
 void load_melty_config_settings() {
 #ifdef ENABLE_EEPROM_STORAGE
-  led_offset_percent = load_heading_led_offset();
+  led_offset_percent = constrain((float)load_heading_led_offset(), 0.0f, 99.0f);
+  local_accel_correction_factor = get_safe_saved_correction_factor();
 #endif
 }
 
 // Saves settings to EEPROM
 void save_melty_config_settings() {
+  clear_correction_table();
+  set_correction_factor(0.0f, local_accel_correction_factor);
 #ifdef ENABLE_EEPROM_STORAGE
-  save_heading_led_offset(led_offset_percent);
+  int led_offset_int = (int)lroundf(led_offset_percent) % 100;
+  if (led_offset_int < 0) led_offset_int += 100;
+  save_heading_led_offset(led_offset_int);
   save_parameters();
 #endif
 }
@@ -139,12 +152,23 @@ void save_melty_config_settings() {
 void toggle_config_mode() {
   config_mode = !config_mode;
 
-  if (config_mode) set_accel_zero_offset();
+  if (config_mode) {
+    set_accel_zero_offset();
+    local_accel_correction_factor = get_safe_saved_correction_factor();
+  }
   highest_rpm = 0;
 }
 
 bool get_config_mode() {
   return config_mode;
+}
+
+float get_accel_correction_factor() {
+  return config_mode ? local_accel_correction_factor : get_safe_saved_correction_factor();
+}
+
+float get_led_offset_percent() {
+  return led_offset_percent;
 }
 
 int get_max_rpm() {
@@ -172,7 +196,7 @@ static void get_rotation_interval_us(melty_parameters_t *melty_parameters) {
   // Left yaw (CH4 < 1500 us, negative) precesses heading CCW (with spin -> longer period / lower effective RPM),
   // Right yaw (CH4 > 1500 us, positive) precesses heading CW (against spin -> shorter period / higher effective RPM).
   if (melty_parameters->translation_enabled == 1 && rc_get_is_lr_in_normal_deadzone() == false) {
-    float rpm_adjustment_factor = (float)(rc_get_leftright() / (float)NOMINAL_PULSE_RANGE) / LEFT_RIGHT_HEADING_CONTROL_DIVISOR;
+    float rpm_adjustment_factor = ((float)(rc_get_leftright() / (float)NOMINAL_PULSE_RANGE) / LEFT_RIGHT_HEADING_CONTROL_DIVISOR) * (float)rc_get_spin_dir();
     rpm = rpm + (rpm * rpm_adjustment_factor);
   }
 
@@ -192,7 +216,7 @@ static void handle_config_mode(melty_parameters_t *melty_parameters) {
     if (rc_get_is_lr_in_config_deadzone() == false) {
       melty_parameters->led_shimmer = 1;
       float adjustment_factor = (float)(rc_get_leftright() / (float)NOMINAL_PULSE_RANGE) / LEFT_RIGHT_CONFIG_RADIUS_ADJUST_DIVISOR;
-      local_accel_correction_factor += adjustment_factor;
+      local_accel_correction_factor = constrain(local_accel_correction_factor + adjustment_factor, -0.90f, 4.0f);
     }
   }
 
@@ -284,28 +308,39 @@ static void get_melty_parameters(melty_parameters_t *melty_parameters) {
     melty_parameters->throttle_high_pwm_us = ESC_PWM_NEUTRAL_US;
     melty_parameters->throttle_low_pwm_us = ESC_PWM_NEUTRAL_US;
   } else {
+    int spin_dir = rc_get_spin_dir();
     #ifdef USE_PID_THROTTLE_CONTROL
     pid_target_rpm = MAX_TARGET_RPM * raw_rc_throttle / 1023.0;
     throttle_pid.Compute();
-    int base_us = ESC_PWM_NEUTRAL_US + (int)((constrain(pid_throttle_output, 0.0, 1023.0) / 1023.0) * (ESC_PWM_MAX_CCW_US - ESC_PWM_NEUTRAL_US));
+    int base_span_us = (int)((constrain(pid_throttle_output, 0.0, 1023.0) / 1023.0) * (ESC_PWM_MAX_CCW_US - ESC_PWM_NEUTRAL_US));
+    int base_us = ESC_PWM_NEUTRAL_US + (spin_dir * base_span_us);
     #else
-    // Direct mapping: CH3 1050..2000 us -> 1500..2000 us CCW spin throttle
+    // Direct mapping: CH3 1050..2000 us -> 1500..2000 us (Normal +1) or 1500..1000 us (Flipped -1)
     int base_us = rc_get_throttle_pwm_us();
     #endif
-    base_us = constrain(base_us, ESC_PWM_NEUTRAL_US, ESC_PWM_MAX_CCW_US);
+    if (spin_dir >= 0) {
+      base_us = constrain(base_us, ESC_PWM_NEUTRAL_US, ESC_PWM_MAX_CCW_US);
+    } else {
+      base_us = constrain(base_us, ESC_PWM_MAX_CW_US, ESC_PWM_NEUTRAL_US);
+    }
 
     // Pure spin below MIN_TRANSLATION_RPM or when CH1/CH2 translation stick is centered (translate_mag == 0)
     int delta_us = 0;
     if (melty_parameters->translation_enabled == 1 && translate_mag > 0 && pid_current_rpm >= MIN_TRANSLATION_RPM) {
       float trans_trim = rc_get_trans_trim();
-      int active_span_us = base_us - ESC_PWM_NEUTRAL_US;
+      int active_span_us = abs(base_us - ESC_PWM_NEUTRAL_US);
       delta_us = (int)((translate_mag * active_span_us * trans_trim) / 1024.0f);
     }
 
-    // Clamp both high and low phases to [1500, 2000] us so the slower motor coasts/brakes to 1500 us
-    // rather than dipping below 1500 us into reverse mid-spin.
-    melty_parameters->throttle_high_pwm_us = constrain(base_us + delta_us, ESC_PWM_NEUTRAL_US, ESC_PWM_MAX_CCW_US);
-    melty_parameters->throttle_low_pwm_us  = constrain(base_us - delta_us, ESC_PWM_NEUTRAL_US, ESC_PWM_MAX_CCW_US);
+    // Clamp both high and low phases within the active spin direction ([1500, 2000] Normal or [1000, 1500] Flipped)
+    // so the slower motor coasts/brakes toward 1500 us neutral rather than reversing mid-spin.
+    if (spin_dir >= 0) {
+      melty_parameters->throttle_high_pwm_us = constrain(base_us + delta_us, ESC_PWM_NEUTRAL_US, ESC_PWM_MAX_CCW_US);
+      melty_parameters->throttle_low_pwm_us  = constrain(base_us - delta_us, ESC_PWM_NEUTRAL_US, ESC_PWM_MAX_CCW_US);
+    } else {
+      melty_parameters->throttle_high_pwm_us = constrain(base_us - delta_us, ESC_PWM_MAX_CW_US, ESC_PWM_NEUTRAL_US);
+      melty_parameters->throttle_low_pwm_us  = constrain(base_us + delta_us, ESC_PWM_MAX_CW_US, ESC_PWM_NEUTRAL_US);
+    }
   }
 
 #ifdef BATTERY_ALERT_ENABLED

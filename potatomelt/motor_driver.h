@@ -6,10 +6,11 @@
 // Initialize motor outputs using ESP32 Core 3.x 400 Hz 16-bit LEDC PWM and output 1500 us neutral
 void init_motors();
 
-// Convert pulse width in microseconds (1500..2000 us) to 16-bit duty cycle at 400 Hz (2500 us period)
+// Convert pulse width in microseconds (1000..2000 us) to 16-bit duty cycle at 400 Hz (2500 us period)
 uint32_t us_to_duty(int us);
 
-// Write a clamped pulse width in microseconds (1500..2000 us) directly to both motors
+// Write pulse widths in microseconds directly to both motors, applying MOTOR_1_PWM_MULTIPLIER /
+// MOTOR_2_PWM_MULTIPLIER around 1500 us neutral and clamping to [1000, 2000] us
 void motors_on_direct(int motor_one_us, int motor_two_us);
 
 // Convert 0..1023 throttle perK to 1500..2000 us and output to both motors
